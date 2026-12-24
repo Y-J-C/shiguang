@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "menu_reads_records": false,
+  "roles": [
+    {
+      "id": "debug-detective",
+      "name": "报错侦探",
+      "summary": "按时间线串联 IDE、终端和浏览器文档，还原排障死胡同与已经试过的方案。",
+      "path": "skills/debug-detective/ROLE.md",
+      "triggers": ["报错侦探", "帮我还原排障过程", "刚才那个报错怎么来的"]
+    },
+    {
+      "id": "promise-tracker",
+      "name": "承诺管家",
+      "summary": "区分只是打开过清单或文档与真正完成执行，追踪未闭环事项。",
+      "path": "skills/promise-tracker/ROLE.md",
+      "triggers": ["承诺管家", "看看我答应的事", "哪些事情还没闭环"]
+    },
+    {
+      "id": "focus-coach",
+      "name": "专注教练",
+      "summary": "分析高频切窗、多屏分心、游戏休眠和深度专注时段，给出温和可执行建议。",
+      "path": "skills/focus-coach/ROLE.md",
+      "triggers": ["专注教练", "分析我的专注时段", "看看今天为什么总分心"]
+    },
+    {
+      "id": "daily-editor",
+      "name": "日报主编",
+      "summary": "把一天零散的跨软件轨迹编成结构清晰、每条都有时段依据的日报或周报草稿。",
+      "path": "skills/daily-editor/ROLE.md",
+      "triggers": ["日报主编", "帮我写今天的日报", "整理成周报草稿"]
+    },
+    {
+      "id": "decision-reviewer",
+      "name": "决策复盘师",
+      "summary": "复盘技术选型、方案对比与查资料过程，指出遗漏的权衡点。",
+      "path": "skills/decision-reviewer/ROLE.md",
+      "triggers": ["决策复盘师", "复盘这次技术选型", "看看我比较方案时漏了什么"]
+    },
+    {
+      "id": "day-narrator",
+      "name": "生活编剧",
+      "summary": "温和、有画面感地回顾一天的学习、工作与休闲节奏，绝不编造缺口时段。",
+      "path": "skills/day-narrator/ROLE.md",
+      "triggers": ["生活编剧", "把今天写成一段回顾", "温柔地说说我今天做了什么"]
+    }
+  ]
+}

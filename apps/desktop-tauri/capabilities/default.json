@@ -1,0 +1,19 @@
+{
+  "identifier": "default",
+  "description": "Local runtime handshake and window capture preference for the main window",
+  "windows": ["main"],
+  "permissions": [
+    "allow-runtime-handshake",
+    "allow-get-autostart",
+    "allow-set-autostart",
+    "allow-retry-engine",
+    "allow-restart-engine",
+    "allow-set-capture-exclusion",
+    "allow-set-data-dir",
+    "allow-detect-local-assistants",
+    "allow-install-local-assistant",
+    "allow-restore-local-assistant",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}
