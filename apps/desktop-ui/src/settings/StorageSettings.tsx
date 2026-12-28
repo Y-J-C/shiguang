@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import type {
-  CaptureLevel, ImageRetentionDays, LocalApi, PrivacyAppRule, PrivacyPolicy, PurgePreview,
-  PurgeResult, PurgeScope, StoragePolicyUpdate, StorageStats,
+  CaptureLevel, ImageRetentionDays, LocalApi, PrivacyAppRule, PrivacyPolicy, PrivacyPolicyUpdate,
+  PurgePreview, PurgeResult, PurgeScope, StoragePolicyUpdate, StorageStats,
 } from '../api/contracts'
 import { describeError } from '../api/httpClient'
 
@@ -123,17 +123,21 @@ export function StorageSettings({
     return () => { mounted = false }
   }, [api])
 
-  async function changeRules(rules: PrivacyAppRule[]) {
+  async function updatePrivacy(patch: PrivacyPolicyUpdate) {
     if (privacyBusy) return
     setPrivacyBusy(true)
     setPrivacyError('')
     try {
-      setPolicy(await api.setPrivacyPolicy({ app_rules: rules }))
+      setPolicy(await api.setPrivacyPolicy(patch))
     } catch (failure) {
       setPrivacyError(describeError(failure))
     } finally {
       setPrivacyBusy(false)
     }
+  }
+
+  function changeRules(rules: PrivacyAppRule[]) {
+    return updatePrivacy({ app_rules: rules })
   }
 
   function addRule() {
@@ -499,45 +503,112 @@ export function StorageSettings({
 
     <section className="settings-group" aria-labelledby="privacy-rules-title">
       <h2 id="privacy-rules-title" className="settings-group-title">隐私保护</h2>
-      <div className="settings-card">
-        <button type="button" className="setting-row settings-nav-row" aria-expanded={rulesOpen}
-          onClick={() => setRulesOpen(open => !open)}>
-          <span className="setting-row-title">应用记录规则</span>
-          <span className="setting-row-action">
-            {policy && policy.app_rules.length > 0 ? `${policy.app_rules.length} 个自定义` : '已启用默认保护'}
-            <span aria-hidden="true">{rulesOpen ? ' ﹀' : ' ›'}</span>
-          </span>
-        </button>
-        {rulesOpen && <div className="settings-subpanel privacy-panel">
-          <p className="settings-inline-note">密码管理器、银行/支付、无痕窗口自动不记录；聊天软件默认只记在用。</p>
-          <div className="privacy-default-list">
-            <div className="privacy-default-row"><span>密码管理器</span><span className="privacy-level">不记录</span></div>
-            <div className="privacy-default-row"><span>银行和支付</span><span className="privacy-level">不记录</span></div>
-            <div className="privacy-default-row"><span>隐私浏览窗口</span><span className="privacy-level">不记录</span></div>
-            <div className="privacy-default-row"><span>聊天应用</span><span className="privacy-level">只记在用</span></div>
-          </div>
-          {policy && policy.app_rules.length > 0 && <ul className="privacy-rule-list">
-            {policy.app_rules.map(rule => <li key={rule.match} className="privacy-rule-row">
-              <span className="privacy-rule-name">{rule.match}</span>
-              <select aria-label={`${rule.match} 的记录方式`} value={rule.level} disabled={privacyBusy}
-                onChange={event => changeRuleLevel(rule, event.target.value as CaptureLevel)}>
+      {(() => {
+        const defaultLevel: CaptureLevel = policy?.default_level ?? 'content'
+        const passwordLevel: CaptureLevel = policy?.use_default_rules === false
+          ? defaultLevel : (policy?.password_manager_level ?? 'deny')
+        const chatLevel: CaptureLevel = policy?.use_default_rules === false
+          ? defaultLevel : (policy?.chat_app_level ?? 'usage')
+        const protectPrivate = policy?.protect_private_windows ?? true
+        const levelText = (level: CaptureLevel) =>
+          privacyLevels.find(item => item.value === level)?.label ?? level
+        const isDefaultPolicy = defaultLevel === 'content'
+          && passwordLevel === 'deny' && chatLevel === 'usage' && protectPrivate
+        const rulesSummary = policy && policy.app_rules.length > 0
+          ? `${policy.app_rules.length} 个自定义`
+          : isDefaultPolicy ? '已启用默认保护' : `普通:${levelText(defaultLevel)} · 聊天:${levelText(chatLevel)}`
+        return <div className="settings-card">
+          <button type="button" className="setting-row settings-nav-row" aria-expanded={rulesOpen}
+            onClick={() => setRulesOpen(open => !open)}>
+            <span className="setting-row-title">应用记录规则</span>
+            <span className="setting-row-action">
+              {rulesSummary}
+              <span aria-hidden="true">{rulesOpen ? ' ﹀' : ' ›'}</span>
+            </span>
+          </button>
+          {rulesOpen && <div className="settings-subpanel privacy-panel">
+            <div className="privacy-level-legend">
+              <span><strong>不记录</strong> 完全跳过</span>
+              <span><strong>只记在用</strong> 仅记应用与时长</span>
+              <span><strong>记标题</strong> 加记窗口标题</span>
+              <span><strong>记内容</strong> 截屏 + OCR，供时间线和 AI 助手读取</span>
+            </div>
+            <div className="privacy-default-list">
+              <div className="privacy-default-row">
+                <div className="privacy-category-copy">
+                  <span className="privacy-category-title">普通应用（默认）</span>
+                  <span className="privacy-category-desc">未单独指定的其他应用</span>
+                </div>
+                <select aria-label="普通应用默认记录方式" value={defaultLevel} disabled={!policy || privacyBusy}
+                  onChange={event => void updatePrivacy({ default_level: event.target.value as CaptureLevel })}>
+                  {privacyLevels.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+                </select>
+              </div>
+              <div className="privacy-default-row">
+                <div className="privacy-category-copy">
+                  <span className="privacy-category-title">聊天应用</span>
+                  <span className="privacy-category-desc">微信、QQ、飞书、钉钉、Telegram、Discord、Slack 等</span>
+                </div>
+                <select aria-label="聊天应用记录方式" value={chatLevel} disabled={!policy || privacyBusy}
+                  onChange={event => void updatePrivacy({
+                    use_default_rules: true,
+                    chat_app_level: event.target.value as CaptureLevel,
+                  })}>
+                  {privacyLevels.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+                </select>
+              </div>
+              <div className="privacy-default-row">
+                <div className="privacy-category-copy">
+                  <span className="privacy-category-title">密码管理器</span>
+                  <span className="privacy-category-desc">1Password、Bitwarden、KeePass 等</span>
+                </div>
+                <select aria-label="密码管理器记录方式" value={passwordLevel} disabled={!policy || privacyBusy}
+                  onChange={event => void updatePrivacy({
+                    use_default_rules: true,
+                    password_manager_level: event.target.value as CaptureLevel,
+                  })}>
+                  {privacyLevels.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+                </select>
+              </div>
+              <div className="privacy-default-row">
+                <div className="privacy-category-copy">
+                  <span className="privacy-category-title">隐私浏览、银行与支付窗口</span>
+                  <span className="privacy-category-desc">标题含无痕、密码、验证码、银行、支付的窗口</span>
+                </div>
+                <select aria-label="隐私与支付窗口记录方式" value={protectPrivate ? 'deny' : 'normal'}
+                  disabled={!policy || privacyBusy}
+                  onChange={event => void updatePrivacy({
+                    protect_private_windows: event.target.value === 'deny',
+                  })}>
+                  <option value="deny">不记录（自动跳过）</option>
+                  <option value="normal">按应用规则记录</option>
+                </select>
+              </div>
+            </div>
+            <div className="privacy-custom-header">单独指定应用（优先于上方分类规则）</div>
+            {policy && policy.app_rules.length > 0 && <ul className="privacy-rule-list">
+              {policy.app_rules.map(rule => <li key={rule.match} className="privacy-rule-row">
+                <span className="privacy-rule-name">{rule.match}</span>
+                <select aria-label={`${rule.match} 的记录方式`} value={rule.level} disabled={privacyBusy}
+                  onChange={event => changeRuleLevel(rule, event.target.value as CaptureLevel)}>
+                  {privacyLevels.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+                </select>
+                <button type="button" aria-label={`移除 ${rule.match}`} disabled={privacyBusy}
+                  onClick={() => removeRule(rule)}>×</button>
+              </li>)}
+            </ul>}
+            <form className="excluded-add" onSubmit={event => { event.preventDefault(); addRule() }}>
+              <input aria-label="自定义应用名称" placeholder="例如 WeChat.exe" value={appDraft}
+                disabled={privacyBusy} onChange={event => setAppDraft(event.target.value)} />
+              <select aria-label="自定义应用的记录方式" value={appLevel} disabled={privacyBusy}
+                onChange={event => setAppLevel(event.target.value as CaptureLevel)}>
                 {privacyLevels.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
               </select>
-              <button type="button" aria-label={`移除 ${rule.match}`} disabled={privacyBusy}
-                onClick={() => removeRule(rule)}>×</button>
-            </li>)}
-          </ul>}
-          <form className="excluded-add" onSubmit={event => { event.preventDefault(); addRule() }}>
-            <input aria-label="自定义应用名称" placeholder="例如 example-chat.exe" value={appDraft}
-              disabled={privacyBusy} onChange={event => setAppDraft(event.target.value)} />
-            <select aria-label="自定义应用的记录方式" value={appLevel} disabled={privacyBusy}
-              onChange={event => setAppLevel(event.target.value as CaptureLevel)}>
-              {privacyLevels.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
-            </select>
-            <button type="submit" disabled={privacyBusy || !appDraft.trim()}>＋ 添加应用</button>
-          </form>
-        </div>}
-      </div>
+              <button type="submit" disabled={privacyBusy || !appDraft.trim()}>＋ 添加应用</button>
+            </form>
+          </div>}
+        </div>
+      })()}
       <div className="settings-card">
         <button type="button" className="setting-row settings-nav-row" aria-expanded={keywordsOpen}
           onClick={() => setKeywordsOpen(open => !open)}>

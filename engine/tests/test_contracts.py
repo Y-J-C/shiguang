@@ -61,7 +61,7 @@ def test_legacy_observation_defaults_preserve_unknown_fields():
 
 @pytest.mark.parametrize(("option", "expected"), [
     ("--help", "--self-check"),
-    ("--version", "0.1.0"),
+    ("--version", "0.2.0"),
     ("--self-check", '"status": "scaffold"'),
 ])
 def test_cli(option, expected):

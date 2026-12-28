@@ -631,16 +631,18 @@ class LocalServer(ThreadingHTTPServer):
     def update_privacy_policy(self, payload):
         current = self.privacy.config
         allowed = {
-            "default_level", "protect_private_windows", "use_default_rules", "app_rules",
+            "default_level", "protect_private_windows", "use_default_rules",
+            "password_manager_level", "chat_app_level", "app_rules",
             "personal_terms_enabled",
         }
         if not isinstance(payload, dict) or not payload or payload.keys() - allowed:
             raise ValueError("Invalid privacy payload")
         changes = {}
-        if "default_level" in payload:
-            if payload["default_level"] not in CAPTURE_LEVELS:
-                raise ValueError("Invalid privacy default_level")
-            changes["default_level"] = payload["default_level"]
+        for key in ("default_level", "password_manager_level", "chat_app_level"):
+            if key in payload:
+                if payload[key] not in CAPTURE_LEVELS:
+                    raise ValueError(f"Invalid privacy {key}")
+                changes[key] = payload[key]
         for key in ("protect_private_windows", "use_default_rules", "personal_terms_enabled"):
             if key in payload:
                 if type(payload[key]) is not bool:
@@ -751,16 +753,21 @@ class LocalServer(ThreadingHTTPServer):
                         raise ValueError
                     cleaned.append(item.strip())
                 scope_kwargs[key] = tuple(dict.fromkeys(cleaned))
-        for key in ("use_default_exclusions", "redact_sensitive"):
+        for key in ("use_default_exclusions", "redact_sensitive", "unrestricted"):
             if key in payload:
                 if type(payload[key]) is not bool:
                     raise ValueError
                 scope_kwargs[key] = payload[key]
         if "max_excerpt_chars" in payload:
             value = payload["max_excerpt_chars"]
-            if type(value) is not int or not 1 <= value <= 10_000:
+            if type(value) is not int or not 1 <= value <= 100_000:
                 raise ValueError
             scope_kwargs["max_excerpt_chars"] = value
+        if "max_excerpt_lines" in payload:
+            value = payload["max_excerpt_lines"]
+            if type(value) is not int or not 1 <= value <= 2_000:
+                raise ValueError
+            scope_kwargs["max_excerpt_lines"] = value
         if "dataset" in payload:
             if payload["dataset"] not in DATASETS:
                 raise ValueError
@@ -1152,6 +1159,7 @@ class LocalHandler(BaseHTTPRequestHandler):
         if route == ("PUT", "/v1/privacy/policy"):
             payload = self._body(optional={
                 "default_level", "protect_private_windows", "use_default_rules",
+                "password_manager_level", "chat_app_level",
                 "app_rules", "personal_terms_enabled",
             })
             if not payload:
@@ -1295,7 +1303,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                 "allow_titles", "allow_uia", "allow_ocr", "allow_ocr_lines", "allow_visual",
                 "excluded_apps", "excluded_title_keywords", "redacted_keywords",
                 "allowed_hosts", "redact_sensitive", "use_default_exclusions",
-                "max_excerpt_chars", "dataset", "auth_header", "allow_lan",
+                "max_excerpt_chars", "max_excerpt_lines", "unrestricted",
+                "dataset", "auth_header", "allow_lan",
             })
             if not payload:
                 raise ValueError

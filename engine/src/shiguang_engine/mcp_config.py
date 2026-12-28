@@ -19,7 +19,8 @@ _MCP_KEYS = frozenset({
     "dataset", "window_hours", "text", "host", "port", "path",
     "allowed_hosts", "auth_header", "vault_token", "agent_mode",
     "enabled", "allow_lan", "allow_titles", "allow_uia", "allow_ocr", "allow_ocr_lines", "allow_visual",
-    "max_excerpt_chars", "excluded_apps", "excluded_title_keywords", "redacted_keywords",
+    "max_excerpt_chars", "max_excerpt_lines", "unrestricted",
+    "excluded_apps", "excluded_title_keywords", "redacted_keywords",
     "use_default_exclusions", "redact_sensitive",
 })
 _VISION_KEYS = frozenset({
@@ -30,7 +31,8 @@ _CAPTURE_KEYS = frozenset({
     "manual_paused", "manual_pause_until_ms",
 })
 _PRIVACY_KEYS = frozenset({
-    "default_level", "protect_private_windows", "use_default_rules", "app_rules",
+    "default_level", "protect_private_windows", "use_default_rules",
+    "password_manager_level", "chat_app_level", "app_rules",
     "personal_terms_enabled", "redaction_version", "policy_revision",
 })
 _STORAGE_KEYS = frozenset({"image_retention_days", "max_media_mb"})
@@ -208,8 +210,11 @@ def load_service_config(path: Path) -> ServiceConfig:
         if type(hours) not in (int, float):
             raise ValueError("Invalid MCP window_hours")
         max_excerpt_chars = section.get("max_excerpt_chars", 800)
-        if type(max_excerpt_chars) is not int or not 1 <= max_excerpt_chars <= 10_000:
+        if type(max_excerpt_chars) is not int or not 1 <= max_excerpt_chars <= 100_000:
             raise ValueError("Invalid MCP max_excerpt_chars")
+        max_excerpt_lines = section.get("max_excerpt_lines", 3)
+        if type(max_excerpt_lines) is not int or not 1 <= max_excerpt_lines <= 2_000:
+            raise ValueError("Invalid MCP max_excerpt_lines")
         scope = Scope(
             dataset,
             hours=float(hours),
@@ -220,6 +225,8 @@ def load_service_config(path: Path) -> ServiceConfig:
             allow_ocr_lines=_optional_bool(section, "allow_ocr_lines"),
             allow_visual=_require_bool(section, "allow_visual", False),
             max_excerpt_chars=max_excerpt_chars,
+            max_excerpt_lines=max_excerpt_lines,
+            unrestricted=_require_bool(section, "unrestricted", False),
             excluded_apps=_string_tuple(section, "excluded_apps"),
             excluded_title_keywords=_string_tuple(section, "excluded_title_keywords"),
             redacted_keywords=_string_tuple(section, "redacted_keywords"),
@@ -308,6 +315,8 @@ def load_service_config(path: Path) -> ServiceConfig:
             default_level=section.get("default_level", "content"),
             protect_private_windows=_require_bool(section, "protect_private_windows", True),
             use_default_rules=_require_bool(section, "use_default_rules", True),
+            password_manager_level=section.get("password_manager_level", "deny"),
+            chat_app_level=section.get("chat_app_level", "usage"),
             app_rules=tuple(rules),
             personal_terms_enabled=_require_bool(section, "personal_terms_enabled", True),
             redaction_version=section.get("redaction_version", RULES_VERSION),
@@ -345,6 +354,8 @@ def mcp_config_summary(config: McpConfig) -> dict:
         "redact_sensitive": scope.redact_sensitive,
         "use_default_exclusions": scope.use_default_exclusions,
         "max_excerpt_chars": scope.max_excerpt_chars,
+        "max_excerpt_lines": scope.max_excerpt_lines,
+        "unrestricted": scope.unrestricted,
         "auth_header": config.auth_header,
         "vault_token": config.vault_token,
         "dataset": scope.dataset,
@@ -373,6 +384,8 @@ def _mcp_section(config: McpConfig) -> dict:
         "allow_ocr_lines": scope.allow_ocr_lines,
         "allow_visual": scope.allow_visual,
         "max_excerpt_chars": scope.max_excerpt_chars,
+        **({"max_excerpt_lines": scope.max_excerpt_lines} if scope.max_excerpt_lines != 3 else {}),
+        **({"unrestricted": True} if scope.unrestricted else {}),
         "excluded_apps": list(scope.excluded_apps),
         "excluded_title_keywords": list(scope.excluded_title_keywords),
         "redacted_keywords": list(scope.redacted_keywords),

@@ -1,4 +1,4 @@
-from base64 import urlsafe_b64decode, urlsafe_b64encode
+from base64 import b64encode, urlsafe_b64decode, urlsafe_b64encode
 from bisect import bisect_right
 from contextlib import closing
 from dataclasses import dataclass, replace
@@ -6,15 +6,27 @@ from datetime import UTC, datetime
 import hmac
 from hashlib import sha256
 from heapq import heappush, heappushpop
+from io import BytesIO
 import json
 import math
 from secrets import token_bytes
 import sqlite3
 from time import time_ns
 
+from PIL import Image
+
 from .policy import is_excluded, redact_record_fields, redact_text
 from .vision import VisionFailure
 from .exposure import ExposureBudget, short_title
+from ..storage.crypto import MediaCryptoError
+from ..storage.media import Media
+
+
+@dataclass(frozen=True)
+class ToolImageContent:
+    meta: dict
+    mime_type: str
+    data: str
 
 HOUR_MS = 3_600_000
 DATASETS = {"shiguang-local-capture-v1", "shiguang-synthetic-v1"}
@@ -73,9 +85,17 @@ class Scope:
 
     allowed_apps: tuple[str, ...] = ()
     max_excerpt_lines: int = 3
+    unrestricted: bool = False
 
     @property
     def budget(self):
+        if self.unrestricted:
+            return ExposureBudget(
+                max(self.max_excerpt_lines, 500),
+                max(self.max_excerpt_chars, 50_000),
+                max_title_chars=512,
+                max_summary_chars=200_000,
+            )
         return ExposureBudget(self.max_excerpt_lines, min(600, self.max_excerpt_chars))
 
     def __post_init__(self):
@@ -85,8 +105,10 @@ class Scope:
             raise ValueError("Invalid static window")
         if self.hours is not None and not 1 / 60 <= self.hours <= 24 * 365:
             raise ValueError("Invalid sliding window")
-        if type(self.max_excerpt_chars) is not int or not 1 <= self.max_excerpt_chars <= 10_000:
+        if type(self.max_excerpt_chars) is not int or not 1 <= self.max_excerpt_chars <= 100_000:
             raise ValueError("Invalid excerpt limit")
+        if type(self.max_excerpt_lines) is not int or not 1 <= self.max_excerpt_lines <= 2_000:
+            raise ValueError("Invalid excerpt line limit")
         for name in ("allow_titles", "allow_uia", "allow_ocr", "allow_ocr_lines", "allow_visual"):
             value = getattr(self, name)
             if value is not None and type(value) is not bool:
@@ -95,7 +117,7 @@ class Scope:
             value = getattr(self, name)
             if not isinstance(value, tuple) or any(not isinstance(item, str) for item in value):
                 raise ValueError("Invalid privacy exclusion list")
-        for name in ("use_default_exclusions", "redact_sensitive"):
+        for name in ("use_default_exclusions", "redact_sensitive", "unrestricted"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError("Invalid privacy flag")
 
@@ -235,6 +257,7 @@ class Tools:
         operations = {
             "data_range": self.data_range, "timeline": self.timeline, "search": self.search,
             "evidence": self.evidence, "ocr_lines": self.ocr_lines, "visual_review": self.visual_review,
+            "get_image": self.get_image,
             "activity_summary": self.activity_summary, "recent_context": self.recent_context,
         }
         if name not in operations:
@@ -244,6 +267,15 @@ class Tools:
             raise PermissionError
         result = operations[name](scope, check, **args)
         budget = getattr(getattr(check, "grant", None), "budget", scope.budget)
+        if isinstance(result, ToolImageContent):
+            meta = dict(result.meta)
+            budget.apply(name, meta)
+            check()
+            return ToolImageContent(
+                meta={"schema_version": 1, "dataset": scope.dataset, "dataset_label_source": "operator", **meta},
+                mime_type=result.mime_type,
+                data=result.data,
+            )
         budget.apply(name, result)
         if hasattr(check, "grant") and not any(scope.permissions().values()):
             result.pop("recent_anchors", None)
@@ -254,8 +286,8 @@ class Tools:
         check()
         return {"schema_version": 1, "dataset": scope.dataset, "dataset_label_source": "operator", **result}
 
-    def _page(self, rows, key, limit, cursor, check, budget=None):
-        if type(limit) is not int or not 1 <= limit <= 25 or not isinstance(cursor, str) or len(cursor) > 128:
+    def _page(self, rows, key, limit, cursor, check, budget=None, *, max_limit=25):
+        if type(limit) is not int or not 1 <= limit <= max_limit or not isinstance(cursor, str) or len(cursor) > 128:
             raise ValueError("Invalid pagination")
         grant = getattr(check, "grant", None)
         identity = (getattr(grant, "agent_id", None), getattr(grant, "revision", None))
@@ -306,7 +338,7 @@ class Tools:
             status = "database_unavailable"
         return {"window_mode": "static" if scope.fixed is not None else "sliding",
                 "window_start": iso(low), "window_end": iso(high), "window_hours": scope.hours,
-                "max_query_hours": 24, "text_enabled": scope.text, "images_enabled": False,
+                "max_query_hours": 24, "text_enabled": scope.text, "images_enabled": bool(scope.allow_visual),
                 "first_frame_at": iso(first), "last_frame_at": iso(last),
                 "latest_observed_at": iso(last), "permissions": scope.permissions(), "status": status}
 
@@ -524,12 +556,17 @@ class Tools:
                 ))
                 anchors.append({**frame, "anchor_id": f"a{len(anchors) + 1}", "segment_id": segment_id})
         check()
+        fetch_excerpts = scope.effective_allow_ocr and (scope.unrestricted or not hasattr(check, "grant"))
+        excerpt_limit = (
+            min(2000, scope.budget.max_excerpt_chars)
+            if scope.unrestricted else min(320, scope.max_excerpt_chars)
+        )
         excerpts = self.storage.observation_excerpts(
-            anchor["id"] for anchor in anchors if anchor["ocr_status"] == "done"
-        ) if scope.effective_allow_ocr and not hasattr(check, "grant") else {}
+            (anchor["id"] for anchor in anchors if anchor["ocr_status"] == "done"),
+            length=excerpt_limit,
+        ) if fetch_excerpts else {}
         for anchor in anchors:
             length, text = excerpts.get(anchor["id"], (None, None))
-            excerpt_limit = min(320, scope.max_excerpt_chars)
             if text is not None:
                 text, _ = redact_text(
                     text, self._keywords(scope), redact_sensitive=scope.redact_sensitive,
@@ -617,8 +654,8 @@ class Tools:
             raise ValueError("Invalid evidence source")
         if query is not None and (not isinstance(query, str) or not 1 <= len(query) <= 100 or not query.strip()):
             raise ValueError("Evidence query must be 1 to 100 characters")
-        if max_chars is not None and (type(max_chars) is not int or not 100 <= max_chars <= 2000):
-            raise ValueError("Evidence max_chars must be 100 to 2000")
+        if max_chars is not None and (type(max_chars) is not int or not 100 <= max_chars <= 50_000):
+            raise ValueError("Evidence max_chars must be 100 to 50000")
         record = self._record(scope, record_id)
         ocr_available = scope.effective_allow_ocr and record.status == "done"
         uia_available = scope.effective_allow_uia and bool(record.ui_text)
@@ -654,11 +691,12 @@ class Tools:
                 raw_text, self._keywords(scope), redact_sensitive=scope.redact_sensitive,
             )
         redacted = raw_text is not None and raw_text != original_text
-        if raw_text and query is not None and hasattr(check, "grant"):
+        if raw_text and query is not None and hasattr(check, "grant") and not scope.unrestricted:
             needle = query.casefold()
             raw_text = "\n".join(line for line in raw_text.splitlines() if needle in line.casefold())
-        legacy_default = query is None and max_chars is None and source == "ocr"
-        limit = min(320 if legacy_default else max_chars or scope.max_excerpt_chars, scope.budget.max_excerpt_chars)
+        legacy_default = query is None and max_chars is None and source == "ocr" and not scope.unrestricted
+        default_chars = scope.budget.max_excerpt_chars if scope.unrestricted else scope.max_excerpt_chars
+        limit = min(320 if legacy_default else max_chars or default_chars, scope.budget.max_excerpt_chars)
         matched = None
         excerpt = raw_text
         truncated_before = False
@@ -669,7 +707,7 @@ class Tools:
                 position = raw_text.casefold().find(query.casefold())
                 matched = position >= 0
                 if matched:
-                    if hasattr(check, "grant"):
+                    if hasattr(check, "grant") and not scope.unrestricted:
                         start_index = max(raw_text.rfind("\n", 0, position) + 1, position - limit // 3)
                     elif len(raw_text) <= limit:
                         start_index = 0
@@ -698,9 +736,10 @@ class Tools:
             "redacted": redacted,
         }
 
-    def ocr_lines(self, scope, check, *, record_id, region=None, limit=10, cursor=""):
+    def ocr_lines(self, scope, check, *, record_id, region=None, limit=None, cursor=""):
         if not scope.effective_allow_ocr_lines:
             raise PermissionError
+        effective_limit = (200 if scope.unrestricted else 10) if limit is None else limit
         record = self._record(scope, record_id)
         bounds = _region(region, record.width, record.height)
         lines = []
@@ -714,7 +753,7 @@ class Tools:
         return {"record_id": record_id, "source": SOURCE, "ocr_status": record.status,
                 "width": record.width, "height": record.height, "matching_line_count": len(lines),
                 **self._page(lines, ["ocr_lines", record_id, bounds, scope.dataset, scope.permissions()],
-                             limit, cursor, check, scope.budget)}
+                             effective_limit, cursor, check, scope.budget, max_limit=200)}
 
     def visual_review(self, scope, check, *, record_id):
         if not scope.allow_visual:
@@ -737,6 +776,58 @@ class Tools:
             summary, self._keywords(scope), redact_sensitive=scope.redact_sensitive,
         )
         return {**result, "status": "ok", "summary": summary, "redacted": redacted}
+
+    def get_image(self, scope, check, *, record_id, max_edge=1600, quality=82):
+        if not scope.allow_visual:
+            raise PermissionError
+        if type(max_edge) is not int or not 320 <= max_edge <= 3840:
+            raise ValueError("max_edge must be 320 to 3840")
+        if type(quality) is not int or not 40 <= quality <= 95:
+            raise ValueError("quality must be 40 to 95")
+        record = self._record(scope, record_id)
+        title = None
+        if scope.effective_allow_titles and record.window_title is not None:
+            title, _ = redact_text(
+                record.window_title, self._keywords(scope), redact_sensitive=scope.redact_sensitive,
+            )
+        meta = {
+            "record_id": record_id,
+            "at": iso(record.start_ms),
+            "display": record.display,
+            "app": record.app_name,
+            "window_title": title,
+            "width": record.width,
+            "height": record.height,
+            "media_state": getattr(record, "media_state", None),
+        }
+        if not record.image:
+            return {**meta, "status": "no_image", "reason": "Observation has no saved image"}
+        check()
+        try:
+            _mime, body = Media(self.storage.root).original(record.image)
+            with Image.open(BytesIO(body)) as opened:
+                image = opened.convert("RGB")
+                if max(image.size) > max_edge:
+                    image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+                buffer = BytesIO()
+                image.save(buffer, "JPEG", quality=quality)
+                encoded_width, encoded_height = image.size
+            raw = buffer.getvalue()
+        except (OSError, ValueError, Image.DecompressionBombError, MediaCryptoError):
+            return {**meta, "status": "no_image", "reason": "Screenshot image is unavailable"}
+        check()
+        return ToolImageContent(
+            meta={
+                **meta,
+                "status": "ok",
+                "mime_type": "image/jpeg",
+                "encoded_width": encoded_width,
+                "encoded_height": encoded_height,
+                "bytes": len(raw),
+            },
+            mime_type="image/jpeg",
+            data=b64encode(raw).decode("ascii"),
+        )
 
     def recent_context(self, scope, check, *, minutes=30, max_segments=8, include_snippets=False):
         if type(minutes) is not int or not 5 <= minutes <= 180:
@@ -821,7 +912,10 @@ class Tools:
                     snippet, _ = redact_text(
                         snippet, self._keywords(scope), redact_sensitive=scope.redact_sensitive,
                     )
-                    limit = min(160, scope.max_excerpt_chars)
+                    limit = (
+                        min(2000, scope.budget.max_excerpt_chars)
+                        if scope.unrestricted else min(160, scope.max_excerpt_chars)
+                    )
                     snippet = snippet[:limit]
                     anchor["excerpt"] = snippet
                     anchor["excerpt_source"] = snippet_source

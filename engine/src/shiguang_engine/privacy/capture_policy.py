@@ -99,6 +99,8 @@ class CapturePolicy:
     use_default_rules: bool = True
     app_rules: tuple[AppRule, ...] = ()
     policy_revision: int = 0
+    password_manager_level: CaptureLevel = "deny"
+    chat_app_level: CaptureLevel = "usage"
 
     def _decision(self, level: CaptureLevel, reason: str) -> CaptureDecision:
         allowed = level == "content"
@@ -125,9 +127,9 @@ class CapturePolicy:
 
         if self.use_default_rules:
             if app in BUILTIN_DENY_APPS:
-                return self._decision("deny", "builtin_deny_app")
+                return self._decision(self.password_manager_level, "builtin_deny_app")
             if app in BUILTIN_USAGE_APPS:
-                return self._decision("usage", "builtin_usage_app")
+                return self._decision(self.chat_app_level, "builtin_usage_app")
 
         return self._decision(self.default_level, "default")
 
@@ -141,10 +143,16 @@ class PrivacyConfig:
     personal_terms_enabled: bool = True
     redaction_version: int = RULES_VERSION
     policy_revision: int = 0
+    password_manager_level: CaptureLevel = "deny"
+    chat_app_level: CaptureLevel = "usage"
 
     def __post_init__(self):
         if self.default_level not in CAPTURE_LEVELS:
             raise ValueError("Invalid privacy default_level")
+        if self.password_manager_level not in CAPTURE_LEVELS:
+            raise ValueError("Invalid privacy password_manager_level")
+        if self.chat_app_level not in CAPTURE_LEVELS:
+            raise ValueError("Invalid privacy chat_app_level")
         for name in ("protect_private_windows", "use_default_rules", "personal_terms_enabled"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"Invalid privacy {name}")
@@ -177,6 +185,7 @@ class PrivacyConfig:
         return CapturePolicy(
             self.default_level, self.protect_private_windows, self.use_default_rules,
             self.app_rules, self.policy_revision,
+            self.password_manager_level, self.chat_app_level,
         )
 
     def to_dict(self) -> dict:
@@ -184,6 +193,8 @@ class PrivacyConfig:
             "default_level": self.default_level,
             "protect_private_windows": self.protect_private_windows,
             "use_default_rules": self.use_default_rules,
+            "password_manager_level": self.password_manager_level,
+            "chat_app_level": self.chat_app_level,
             "app_rules": [{"match": rule.match, "level": rule.level} for rule in self.app_rules],
             "personal_terms_enabled": self.personal_terms_enabled,
             "redaction_version": self.redaction_version,

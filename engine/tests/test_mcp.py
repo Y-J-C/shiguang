@@ -215,7 +215,7 @@ def test_streamable_http_revokes_in_flight(store):
         descriptors = json.loads(rpc("tools/list")[1])["result"]["tools"]
         assert {tool["name"] for tool in descriptors} == {
             "data_range", "timeline", "search", "evidence", "ocr_lines", "visual_review",
-            "activity_summary", "recent_context",
+            "get_image", "activity_summary", "recent_context",
         }
         assert all("outputSchema" not in tool for tool in descriptors)
         status, body = rpc("tools/call", {"name": "data_range"})

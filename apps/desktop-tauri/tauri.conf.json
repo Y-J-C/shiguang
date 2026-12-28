@@ -1,6 +1,6 @@
 {
   "productName": "拾光",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.shiguang.desktop",
   "build": {
     "beforeDevCommand": { "cwd": "../desktop-ui", "script": "npm run dev -- --port 1420 --strictPort" },

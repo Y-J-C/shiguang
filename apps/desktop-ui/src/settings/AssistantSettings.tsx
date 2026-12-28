@@ -77,6 +77,10 @@ function applyUpdate(config: McpConfig, input: McpUpdate): McpConfig {
   if (input.excluded_apps !== undefined) next.excluded_apps = [...input.excluded_apps]
   if (input.allowed_hosts !== undefined) next.allowed_hosts = [...input.allowed_hosts]
   if (input.redact_sensitive !== undefined) next.redact_sensitive = input.redact_sensitive
+  if (input.use_default_exclusions !== undefined) next.use_default_exclusions = input.use_default_exclusions
+  if (input.unrestricted !== undefined) next.unrestricted = input.unrestricted
+  if (input.max_excerpt_lines !== undefined) next.max_excerpt_lines = input.max_excerpt_lines
+  if (input.max_excerpt_chars !== undefined) next.max_excerpt_chars = input.max_excerpt_chars
   if (input.port !== undefined) next.port = input.port
   return next
 }
@@ -171,6 +175,7 @@ function auditAction(record: AuditRecord): string {
   if (record.tool === 'timeline') return '查看了时间线'
   if (record.tool === 'search') return '搜索了记录'
   if (record.tool === 'data_range') return '确认了可用时间范围'
+  if (record.tool === 'get_image') return '查看了截图画面'
   if (record.tool === 'visual_review') return '分析了截图概览'
   return toolLabel(record.tool)
 }
@@ -998,12 +1003,22 @@ export function AssistantSettings({ api }: { api: LocalApi }) {
                   onChange={() => togglePermission('allow_ocr')} />
                 <PermissionSwitch label="逐行文字和屏幕位置" checked={config.allow_ocr_lines}
                   onChange={() => togglePermission('allow_ocr_lines')} />
-                <PermissionSwitch label="使用视觉模型分析截图（需先配置视觉服务）"
+                <PermissionSwitch label="查看截图画面（允许读取截图原图与视觉分析）"
                   checked={config.allow_visual}
                   onChange={() => togglePermission('allow_visual')} />
+                <PermissionSwitch label="不限制摘录行数与字数（返回完整 OCR 正文）"
+                  checked={Boolean(config.unrestricted)}
+                  onChange={() => void updateConfig({
+                    unrestricted: !config.unrestricted,
+                    max_excerpt_lines: !config.unrestricted ? 2000 : 3,
+                    max_excerpt_chars: !config.unrestricted ? 50000 : 600,
+                  })} />
                 <PermissionSwitch label="隐藏可识别的敏感信息（例如手机号、验证码和访问密钥）"
                   checked={config.redact_sensitive}
                   onChange={() => togglePermission('redact_sensitive')} />
+                <PermissionSwitch label="启用默认隐私排除（隐藏密码管理器、登录与支付窗口）"
+                  checked={config.use_default_exclusions ?? true}
+                  onChange={() => void updateConfig({ use_default_exclusions: !(config.use_default_exclusions ?? true) })} />
               </div>
             </details>
             <details className="settings-more">

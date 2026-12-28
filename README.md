@@ -13,7 +13,7 @@
 [![Protocol](https://img.shields.io/badge/MCP-Read--Only%20Standard-10b981)](#10-秒接入你的-ai-助手)
 [![License](https://img.shields.io/badge/License-MIT-6366f1)](LICENSE)
 
-[**立即下载安装（v0.1.0）**](https://github.com/Y-J-C/shiguang/releases/latest) · [**接入 AI 助手（Skill）**](skill/README.md) · [**架构与技术文档**](docs/architecture.md)
+[**立即下载安装（v0.2.0）**](https://github.com/Y-J-C/shiguang/releases/latest) · [**接入 AI 助手（Skill）**](skill/README.md) · [**架构与技术文档**](docs/architecture.md)
 
 </div>
 
@@ -40,13 +40,13 @@
 - **SQLite FTS5 全文检索**：支持按关键词、应用名、时间范围快速定位历史记录，结合 Windows UIA 辅助提取，减少冗余识别开销。
 
 ### 3. 极简 4 步接入任意 AI 助手 + 中文角色库
-- **标准只读 MCP 协议**：仅暴露只读桌面取证工具，支持本机回环（`127.0.0.1`）与可选局域网双监听；通信密码、读取范围（仅概览 / 含标题 / 含脱敏文字）与时间窗完全由你掌控。
+- **标准只读 MCP 协议**：仅暴露只读桌面取证工具，支持本机回环（`127.0.0.1`）与可选局域网双监听；支持按助手独立配置通信密码、读取范围（仅概览 / 含标题 / 含脱敏文字 / 可选完全开放与截图直读 `get_image`）与时间窗。
 - **配套开源 Skill 与 6 个中文角色**：见 [`skill/README.md`](skill/README.md)，支持把一句话提示词发给 AI 自动完成配置，并内置 **报错侦探、承诺管家、专注教练、日报主编、决策复盘师、生活编剧** 6 个可自定义角色。
 
 ### 4. 默认克制的隐私与性能设计
-- **本地加密与滚动清理**：截图采用本地 AES-GCM 加密存储，默认滚动保留最近 **7 天** 且总上限 **10 GB**，到期自动清理原图同时完整保留文字检索索引。
-- **多层隐私防线**：支持隐私窗口自动屏蔽、应用与标题黑名单、敏感信息自动脱敏、独立助手令牌与完整访问审计日志。
-- **打游戏自动休眠 & 低资源占用**：检测到游戏进程自动暂停并释放显卡/内存；采用感知差异去重与 ONNX Runtime 内存收缩，日常后台轻盈安静。
+- **本地加密与滚动清理**：截图采用本地 AES-GCM 加密存储，默认滚动保留最近 **7 天** 且总上限 **10 GB**，到期自动清理原图同时完整保留文字检索索引；存储空间统计毫秒级秒开。
+- **可视化分级隐私防线**：支持在「设置 → 隐私与存储」直接下拉调整普通应用、聊天应用（微信/QQ/飞书等）、密码管理器及隐私/支付窗口的记录档位，支持单应用覆盖、个人敏感词脱敏与完整访问审计日志。
+- **打游戏自动休眠 & 零残留释放**：检测到游戏进程或手动暂停时自动终止独立 OCR 子进程，100% 释放内存与 NVIDIA CUDA 显存，退出后按需唤醒；日常后台轻盈安静。
 
 ---
 
@@ -54,8 +54,8 @@
 
 支持 **Windows 10 / 11（64 位）**，已内置全部运行环境与离线中文 OCR 模型，无需安装 Python：
 
-- **默认推荐**：直接下载 [**Windows 安装程序（95 MB）**](https://github.com/Y-J-C/shiguang/releases/download/v0.1.0/Shiguang-v0.1.0-win64-cpu-Setup.exe)，适用于所有 Windows 电脑，双击下一步即可完成安装。
-- **NVIDIA 显卡加速版**：如果你使用 NVIDIA 独立显卡、希望 OCR 识别更快，可选 [**CUDA 安装程序（1.15 GB）**](https://github.com/Y-J-C/shiguang/releases/download/v0.1.0/Shiguang-v0.1.0-win64-cuda-Setup.exe)（不支持时会自动回退 CPU）。
+- **默认推荐**：直接下载 [**Windows 安装程序（CPU 通用版）**](https://github.com/Y-J-C/shiguang/releases/download/v0.2.0/Shiguang-v0.2.0-win64-cpu-Setup.exe)，适用于所有 Windows 电脑，双击下一步即可完成安装。
+- **NVIDIA 显卡加速版**：如果你使用 NVIDIA 独立显卡、希望 OCR 识别更快，可选 [**CUDA 安装程序（显卡加速版）**](https://github.com/Y-J-C/shiguang/releases/download/v0.2.0/Shiguang-v0.2.0-win64-cuda-Setup.exe)（不支持时会自动回退 CPU）。
 - **便携版（ZIP）**：如偏好免安装、解压即用，可在 [**Releases 页面**](https://github.com/Y-J-C/shiguang/releases/latest) 获取对应的 `.zip` 便携版与 `SHA256SUMS.txt` 校验文件。
 
 > **首次运行提示**

@@ -298,3 +298,60 @@ def test_record_frame_and_background_retention_do_not_deadlock_or_block_capture(
     finally:
         release_retention.set()
         retention.stop_background()
+
+
+def test_stats_returns_immediately_from_sql_summary_without_blocking_on_background_retention(tmp_path, monkeypatch):
+    from threading import Event
+    from time import monotonic
+
+    storage = Storage(tmp_path)
+    storage.add_session("session", 0, "test", 0)
+    _record(storage, 1000, "first frame")
+    _record(storage, 2000, "second frame")
+
+    holding_lock = Event()
+    release_lock = Event()
+
+    class SlowCleanupRetention(RetentionManager):
+        def run(self, *, now_ms=None):
+            with self._lock:
+                holding_lock.set()
+                assert release_lock.wait(timeout=5)
+                return {"expired": 0, "bytes_freed": 0, "expired_audit": 0}
+
+    retention = SlowCleanupRetention(storage, interval=3600)
+    retention.start_background(run_immediately=True)
+    try:
+        assert holding_lock.wait(timeout=2)
+        monkeypatch.setattr(
+            "shiguang_engine.storage.retention.safe_path",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("stats() must not stat files")),
+        )
+        started = monotonic()
+        stats = retention.stats()
+        elapsed = monotonic() - started
+        assert elapsed < 0.5
+        assert stats["available_originals"] == 2
+        assert stats["expired_originals"] == 0
+        assert stats["originals_bytes"] > 0
+        assert stats["database_bytes"] > 0
+    finally:
+        release_lock.set()
+        retention.stop_background()
+
+
+def test_scan_legacy_skips_already_tracked_assets(tmp_path, monkeypatch):
+    storage = Storage(tmp_path)
+    storage.add_session("session", 0, "test", 0)
+    _record(storage, 1000, "already tracked")
+
+    retention = RetentionManager(storage)
+    assert retention.scan_legacy(force=True) == 0
+
+    called = []
+    monkeypatch.setattr(
+        RetentionManager, "_key_id_from_path",
+        staticmethod(lambda path: called.append(path) or None),
+    )
+    assert retention.scan_legacy(force=True) == 0
+    assert called == []

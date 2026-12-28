@@ -360,6 +360,20 @@ def test_ocr_worker_persists_only_redacted_structured_whitelist(tmp_path):
     assert all(set(line) == {"text", "box", "confidence"} for line in parsed["lines"])
 
 
+def test_category_levels_allow_independent_chat_and_password_manager_control():
+    config = PrivacyConfig(chat_app_level="content", password_manager_level="deny")
+    policy = config.policy()
+    assert policy.decide(CHAT).level == "content"
+    assert policy.decide(VAULT).level == "deny"
+    assert policy.decide(INCOGNITO).level == "deny"
+
+    relaxed = PrivacyConfig(chat_app_level="title", password_manager_level="usage", protect_private_windows=False)
+    relaxed_policy = relaxed.policy()
+    assert relaxed_policy.decide(CHAT).level == "title"
+    assert relaxed_policy.decide(VAULT).level == "usage"
+    assert relaxed_policy.decide(INCOGNITO).level == "content"
+
+
 def test_ocr_worker_skips_imageless_observation(tmp_path):
     store = Storage(tmp_path)
     store.add_session("s", 0, "test", 1)

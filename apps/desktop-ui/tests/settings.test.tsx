@@ -391,7 +391,7 @@ describe('设置页信息架构', () => {
     expect(screen.getByText('截屏时隐藏拾光')).toBeTruthy()
     expect(screen.getByText('开启后录屏及 UU 远程、向日葵等远程桌面也看不到拾光窗口（可从系统托盘右键随时关闭）。')).toBeTruthy()
     expect(screen.getByRole('switch', { name: '截屏时隐藏拾光' }).getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByText('关于拾光 · v0.1.0')).toBeTruthy()
+    expect(screen.getByText('关于拾光 · v0.2.0')).toBeTruthy()
     expect(screen.queryByText(/MCP|OCR|UIA|令牌/)).toBeNull()
   })
 
@@ -748,6 +748,17 @@ describe('隐私与存储', () => {
       app_rules: [{ match: 'Telegram.exe', level: 'title' }],
     }))
     await waitFor(() => expect(screen.queryByText('wechat.exe')).toBeNull())
+
+    fireEvent.change(screen.getByLabelText('聊天应用记录方式'), { target: { value: 'content' } })
+    await waitFor(() => expect(setPrivacyPolicy).toHaveBeenLastCalledWith({
+      use_default_rules: true,
+      chat_app_level: 'content',
+    }))
+
+    fireEvent.change(screen.getByLabelText('隐私与支付窗口记录方式'), { target: { value: 'normal' } })
+    await waitFor(() => expect(setPrivacyPolicy).toHaveBeenLastCalledWith({
+      protect_private_windows: false,
+    }))
   })
 
   it('个人敏感词支持添加和移除并明确提示仅加密保存在本机', async () => {
@@ -1085,7 +1096,7 @@ describe('AI 助手', () => {
     expect(screen.getByText('例如文档、网页和对话中的文字。')).toBeTruthy()
     expect(screen.getByRole('switch', { name: '从截图识别的文字' })).toBeTruthy()
     expect(screen.getByRole('switch', { name: '逐行文字和屏幕位置' })).toBeTruthy()
-    expect(screen.getByRole('switch', { name: '使用视觉模型分析截图（需先配置视觉服务）' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: '查看截图画面（允许读取截图原图与视觉分析）' })).toBeTruthy()
     const redact = screen.getByRole('switch', { name: '隐藏可识别的敏感信息（例如手机号、验证码和访问密钥）' })
     fireEvent.click(redact)
     await waitFor(() => expect(setMcp).toHaveBeenCalledWith({ redact_sensitive: false }))

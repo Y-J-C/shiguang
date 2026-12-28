@@ -476,7 +476,7 @@ export function GeneralSettings({
     </section>
 
     <div className="settings-footer">
-      <span>关于拾光 · v0.1.0</span>
+      <span>关于拾光 · v0.2.0</span>
       <span className="settings-footer-links">
         {onShowOnboarding && <button type="button" className="link-button" onClick={onShowOnboarding}>重新查看上手引导</button>}
         {!native && onDisconnect && <button type="button" className="link-button" onClick={onDisconnect}>断开连接</button>}

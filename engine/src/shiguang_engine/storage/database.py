@@ -568,18 +568,36 @@ class Storage:
                 (observation_id, relative, created_ms, bytes_count, key_id, state),
             )
 
-    def media_assets(self, *, states=None) -> list[dict]:
+    def media_assets(self, *, states=None, created_before: int | None = None) -> list[dict]:
         query = "SELECT * FROM media_assets"
-        parameters = ()
+        clauses = []
+        parameters: list = []
         if states is not None:
             states = tuple(states)
             if not states:
                 return []
-            query += f" WHERE state IN ({', '.join('?' for _ in states)})"
-            parameters = states
+            clauses.append(f"state IN ({', '.join('?' for _ in states)})")
+            parameters.extend(states)
+        if created_before is not None:
+            clauses.append("created_ms < ?")
+            parameters.append(int(created_before))
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY created_ms, id"
-        with self._writer, closing(self._connect(read=True)) as connection:
+        with closing(self._connect(read=True)) as connection:
             return [dict(row) for row in connection.execute(query, parameters)]
+
+    def media_asset_summary(self) -> dict[str, tuple[int, int]]:
+        with closing(self._connect(read=True)) as connection:
+            rows = connection.execute(
+                """SELECT state, COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total_bytes
+                   FROM media_assets
+                   GROUP BY state"""
+            ).fetchall()
+        return {
+            row["state"]: (int(row["count"]), int(row["total_bytes"]))
+            for row in rows
+        }
 
     def orphan_frames(self) -> list[str]:
         with self._writer, closing(self._connect(read=True)) as connection:

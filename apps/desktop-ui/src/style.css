@@ -231,9 +231,16 @@ button.setting-row:hover:not(:disabled) { filter: none; background: #f2f6ee; }
 .game-app-pill button:hover:not(:disabled) { background: #d6e2d1; color: #264731; filter: none; }
 .game-mode-error { padding: 0 16px 12px; }
 .privacy-panel { gap: 10px; }
+.privacy-level-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px; border-radius: 8px; background: #f3f6ee; font-size: 12px; color: #566353; }
+.privacy-level-legend strong { color: #264731; font-weight: 600; margin-right: 4px; }
 .privacy-default-list { display: grid; border: 1px solid #d8dfd1; border-radius: 10px; overflow: hidden; background: #fcfdf8; }
-.privacy-default-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; font-size: 13px; }
+.privacy-default-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; font-size: 13px; }
 .privacy-default-row + .privacy-default-row { border-top: 1px solid #e5e9e0; }
+.privacy-default-row select { padding: 4px 8px; font-size: 12px; flex-shrink: 0; }
+.privacy-category-copy { display: grid; gap: 2px; min-width: 0; }
+.privacy-category-title { font-weight: 500; color: #253328; }
+.privacy-category-desc { font-size: 12px; color: #687462; }
+.privacy-custom-header { font-size: 12px; font-weight: 500; color: #566353; margin-top: 4px; }
 .privacy-level { color: #687462; }
 .privacy-rule-list, .privacy-term-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .privacy-rule-row, .privacy-term-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; background: #eef2e9; font-size: 13px; }

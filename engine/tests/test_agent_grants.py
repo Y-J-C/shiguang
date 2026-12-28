@@ -263,6 +263,90 @@ def test_additive_migration_and_restart(tmp_path, version):
         restored.close()
 
 
+def test_full_unrestricted_preset_lifts_excerpt_and_privacy_caps(setup):
+    service, _, manage, rpc = setup
+    service.tools.storage.record_frame(
+        Image.new("RGB", (8, 8)), session="test", display="fixture",
+        start_ms=NOW - 5000, end_ms=NOW - 4500,
+        app_name="1Password", window_title="Vault token=secret123",
+        status="done", ui_text="ui token=secret123",
+        text="line0 token=secret123\n" + "\n".join(f"extra{i} " + "z" * 180 for i in range(1, 8)),
+        result=json.dumps({"lines": [
+            {"text": f"line{i} token=secret123 " + "z" * 160, "score": 1,
+             "box": [[0, 0], [2, 0], [2, 2], [0, 2]]} for i in range(8)
+        ]}),
+    )
+    agent = manage("POST", "", {
+        "display_name": "MuseFull", "preset": "full", "window_hours": 8760,
+    })
+    assert agent["preset"] == "full" and agent["unrestricted"] is True
+    assert agent["allow_titles"] and agent["allow_uia"] and agent["allow_ocr"]
+    assert agent["allow_ocr_lines"] and agent["allow_visual"]
+    assert agent["redact_sensitive"] is False and agent["use_default_exclusions"] is False
+    assert agent["window_hours"] == 8760
+    assert agent["max_excerpt_lines"] == 2000 and agent["max_excerpt_chars"] == 50_000
+    token = agent["token"]
+
+    summary = rpc(token, "activity_summary", **BOUNDS)
+    assert any(a["text_excerpt"] and "Body0" in a["text_excerpt"] for a in summary["anchors"])
+    assert any(seg["foreground_app"] == "1Password" for seg in summary["segments"])
+
+    ev = rpc(token, "evidence", record_id=1)
+    assert ev["truncated"] is False
+    assert "Body0" in ev["text_excerpt"] and "Body5" in ev["text_excerpt"]
+
+    ev_query = rpc(token, "evidence", record_id=1, query="Body0")
+    assert "Body1" in ev_query["text_excerpt"]
+
+    ev_vault = rpc(token, "evidence", record_id=7)
+    assert "token=secret123" in ev_vault["text_excerpt"] and ev_vault["redacted"] is False
+
+    lines = rpc(token, "ocr_lines", record_id=1)
+    assert len(lines["items"]) == 6 and lines["next_cursor"] is None
+
+    downgraded = manage("PUT", "/" + agent["agent_id"], {"preset": "excerpts"})
+    assert downgraded["preset"] == "excerpts" and downgraded["unrestricted"] is False
+    assert downgraded["redact_sensitive"] is True and downgraded["use_default_exclusions"] is True
+    assert downgraded["max_excerpt_lines"] == 3 and downgraded["max_excerpt_chars"] == 600
+
+
+def test_get_image_requires_visual_permission_and_returns_mcp_image_content(setup):
+    from base64 import b64decode
+    from io import BytesIO
+
+    service, _, manage, rpc = setup
+    restricted = manage("POST", "", {"display_name": "TextOnly", "preset": "excerpts"})
+    assert "get_image" not in rpc(restricted["token"])
+    assert rpc(restricted["token"], "data_range")["images_enabled"] is False
+    assert rpc(restricted["token"], "get_image", record_id=1) is None
+
+    full = manage("POST", "", {"display_name": "MuseVisual", "preset": "full"})
+    assert "get_image" in rpc(full["token"])
+    assert rpc(full["token"], "data_range")["images_enabled"] is True
+
+    code, response = request(service.server.server_port, full["token"], "POST", "/mcp", {
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "get_image", "arguments": {"record_id": 1, "max_edge": 640, "quality": 80}},
+    })
+    assert code == 200
+    result = response["result"]
+    assert result["isError"] is False and len(result["content"]) == 2
+    meta = json.loads(result["content"][0]["text"])
+    img_block = result["content"][1]
+    assert meta["status"] == "ok" and meta["record_id"] == 1 and meta["mime_type"] == "image/jpeg"
+    assert img_block["type"] == "image" and img_block["mimeType"] == "image/jpeg"
+    decoded = Image.open(BytesIO(b64decode(img_block["data"])))
+    assert decoded.size == (8, 8)
+    assert img_block["data"] not in json.dumps(service.recent_calls())
+
+    imageless = service.tools.storage.record_frame(
+        None, session="test", display="fixture", start_ms=NOW - 2000, end_ms=NOW - 1500,
+        app_name="Editor", window_title="NoImage", capture_level="usage", status="skipped",
+    )
+    missing = rpc(full["token"], "get_image", record_id=imageless)
+    assert missing["status"] == "no_image" and missing["record_id"] == imageless
+
+
 def test_grant_secret_redaction_and_legacy_target_order():
     from shiguang_engine.credentials import WindowsVault
     from shiguang_engine.mcp.policy import redact_text

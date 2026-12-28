@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = "0.1.0",
+    [string]$Version = "0.2.0",
     [ValidateSet("cpu", "cuda")]
     [string[]]$Variants = @("cpu", "cuda"),
     [string]$OutputDir = "",
@@ -41,8 +41,8 @@ function Resolve-ModelsDir([string]$Explicit) {
     $candidates = @(
         $Explicit,
         $env:SHIGUANG_OCR_MODELS_DIR,
-        (Join-Path $RepoRoot ".venv\Lib\site-packages\rapidocr\models"),
-        (Join-Path $RepoRoot "engine\.venv\Lib\site-packages\rapidocr\models")
+        "E:\PersonalContextAgent\output\installer-build-68-01\env\Lib\site-packages\rapidocr\models",
+        (Join-Path $RepoRoot ".venv\Lib\site-packages\rapidocr\models")
     ) | Where-Object { $_ }
     $required = @(
         "PP-OCRv6_det_small.onnx",
@@ -235,16 +235,15 @@ print('CLEAN-ROOM SMOKE PASSED FOR', variant)
 
 $uvExe = Resolve-Tool "" @("uv", "$env:LOCALAPPDATA\hermes\bin\uv.exe") "uv"
 $isccExe = Resolve-Tool $IsccPath @(
-    $env:SHIGUANG_INNO_ISCC,
     "iscc",
+    "E:\PersonalContextAgent\output\installer-build-68-01\tools\inno-7.1.1-x64\installed\ISCC.exe",
     "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-    "C:\Program Files\Inno Setup 6\ISCC.exe",
-    "C:\Program Files (x86)\Inno Setup 7\ISCC.exe",
-    "C:\Program Files\Inno Setup 7\ISCC.exe"
+    "C:\Program Files\Inno Setup 6\ISCC.exe"
 ) "Inno Setup (ISCC.exe)"
 $resolvedModels = Resolve-ModelsDir $ModelsDir
-if (-not $CudaWheelCache -and $env:SHIGUANG_CUDA_WHEEL_CACHE) {
-    if (Test-Path $env:SHIGUANG_CUDA_WHEEL_CACHE) { $CudaWheelCache = $env:SHIGUANG_CUDA_WHEEL_CACHE }
+if (-not $CudaWheelCache) {
+    $defaultCache = "E:\PersonalContextAgent\output\installer-build-68-01\cache"
+    if (Test-Path $defaultCache) { $CudaWheelCache = $defaultCache }
 }
 
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null

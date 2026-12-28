@@ -50,6 +50,8 @@ class RetentionManager:
         self._lock = RLock()
         self._pending_lock = Lock()
         self._scanned = False
+        self._expired_leftovers_cleaned = False
+        self._verified_once = False
         self._pending_count = 0
         self._pending_bytes = 0
         self._stop = Event()
@@ -90,14 +92,26 @@ class RetentionManager:
             if self._scanned and not force:
                 return 0
             rows = []
-            with self.storage._writer, closing(self.storage._connect(read=True)) as connection:
+            existing = {}
+            with closing(self.storage._connect(read=True)) as connection:
+                for row in connection.execute(
+                    "SELECT relative_path, observation_id, key_id, state FROM media_assets"
+                ):
+                    existing[row["relative_path"]] = (
+                        row["observation_id"], row["key_id"], row["state"]
+                    )
                 for row in connection.execute(
                     "SELECT id, image, start_ms FROM observations WHERE image IS NOT NULL"
                 ):
                     rows.append((row["id"], row["image"], row["start_ms"]))
-            by_relative = {relative: (identifier, started) for identifier, relative, started in rows}
             candidates = {}
-            for relative, (identifier, started) in by_relative.items():
+            for identifier, relative, started in rows:
+                tracked = existing.get(relative)
+                if tracked is not None:
+                    tracked_obs, tracked_key, tracked_state = tracked
+                    needs_key = relative.lower().endswith(".sgimg") and tracked_key is None
+                    if tracked_state == "expired" or (tracked_obs is not None and not needs_key):
+                        continue
                 try:
                     path = safe_path(self.storage.root, relative)
                 except (ValueError, OSError):
@@ -105,7 +119,7 @@ class RetentionManager:
                 candidates[relative] = (identifier, started, path)
             for path in self._frame_files():
                 relative = path.relative_to(self.storage.root).as_posix()
-                if relative in candidates:
+                if relative in candidates or relative in existing:
                     continue
                 created_ms = path.stat().st_mtime_ns // 1_000_000
                 candidates[relative] = (None, created_ms, path)
@@ -172,40 +186,27 @@ class RetentionManager:
         return total
 
     def stats(self) -> dict:
-        with self._lock:
+        thread = self._thread
+        background_running = thread is not None and thread.is_alive()
+        if not self._scanned and not background_running:
             self.scan_legacy()
-            assets = self.storage.media_assets()
-            originals_bytes = 0
-            available = 0
-            expired = 0
-            for asset in assets:
-                if asset["state"] == "expired":
-                    expired += 1
-                    continue
-                if asset["state"] != "available":
-                    continue
-                try:
-                    path = safe_path(self.storage.root, asset["relative_path"])
-                    exists = path.is_file()
-                except (ValueError, OSError):
-                    exists = False
-                if exists:
-                    available += 1
-                    originals_bytes += asset["bytes"]
-            policy = self._current_policy()
-            database_bytes = self._database_bytes()
-            max_bytes = policy.max_media_mb * 1024 * 1024
-            return {
-                "originals_bytes": originals_bytes,
-                "database_bytes": database_bytes,
-                "total_bytes": originals_bytes + database_bytes,
-                "max_bytes": max_bytes,
-                "image_retention_days": policy.image_retention_days,
-                "max_media_mb": policy.max_media_mb,
-                "available_originals": available,
-                "expired_originals": expired,
-                "encryption_available": bool(self.storage.media.crypto.available),
-            }
+        summary = self.storage.media_asset_summary()
+        available, originals_bytes = summary.get("available", (0, 0))
+        expired, _ = summary.get("expired", (0, 0))
+        policy = self._current_policy()
+        database_bytes = self._database_bytes()
+        max_bytes = policy.max_media_mb * 1024 * 1024
+        return {
+            "originals_bytes": originals_bytes,
+            "database_bytes": database_bytes,
+            "total_bytes": originals_bytes + database_bytes,
+            "max_bytes": max_bytes,
+            "image_retention_days": policy.image_retention_days,
+            "max_media_mb": policy.max_media_mb,
+            "available_originals": available,
+            "expired_originals": expired,
+            "encryption_available": bool(self.storage.media.crypto.available),
+        }
 
     def _clear_expired_leftovers(self, assets) -> None:
         for asset in assets:
@@ -280,27 +281,35 @@ class RetentionManager:
             self.scan_legacy()
             now = self.clock() if now_ms is None else int(now_ms)
             policy = self._current_policy()
-            assets = self.storage.media_assets()
-            self._clear_expired_leftovers(assets)
-            available = [asset for asset in assets if asset["state"] == "available"]
+            if not self._expired_leftovers_cleaned:
+                self._clear_expired_leftovers(self.storage.media_assets(states=("expired",)))
+                self._expired_leftovers_cleaned = True
+            thread = self._thread
+            background_running = thread is not None and thread.is_alive()
+            should_verify = (not self._verified_once) or (not background_running)
             if policy.image_retention_days == 0:
-                expired = available
+                expired = self.storage.media_assets(states=("available",))
             else:
                 cutoff = now - policy.image_retention_days * DAY_MS
-                expired = [
-                    asset for asset in available
-                    if asset["created_ms"] < cutoff or not self._asset_exists(asset)
-                ]
+                if should_verify:
+                    available = self.storage.media_assets(states=("available",))
+                    expired = [
+                        asset for asset in available
+                        if asset["created_ms"] < cutoff or not self._asset_exists(asset)
+                    ]
+                    self._verified_once = True
+                else:
+                    expired = self.storage.media_assets(
+                        states=("available",), created_before=cutoff,
+                    )
             expired_count, freed = self._expire(expired)
-            remaining = [
-                asset for asset in self.storage.media_assets(states=("available",))
-            ]
             max_bytes = policy.max_media_mb * 1024 * 1024
-            total_bytes = sum(asset["bytes"] for asset in remaining)
+            _, total_bytes = self.storage.media_asset_summary().get("available", (0, 0))
             if total_bytes > max_bytes:
+                remaining = self.storage.media_assets(states=("available",))
                 target = int(max_bytes * 0.9)
                 excess = []
-                for asset in sorted(remaining, key=lambda item: (item["created_ms"], item["id"])):
+                for asset in remaining:
                     if total_bytes <= target:
                         break
                     excess.append(asset)

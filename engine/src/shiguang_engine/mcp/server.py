@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from .agents import Agents, AgentGrant, LEGACY
 from .audit import AccessAudit, AuditUnavailable, measure_payload
+from .tools import ToolImageContent
 
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 _LAN_NETWORKS = (
@@ -180,7 +181,7 @@ INSTRUCTIONS = (
     '才查看摘录、ocr_lines 或 visual_review。查报错或特定内容用 search 再 evidence(source="auto", query=...)。'
     "查时间片用 timeline，每次最多 24 小时。滑动窗口可能截短起点，核对实际范围，"
     "沿用原参数跟进 next_cursor，过期重查。"
-    "仅获授权且 OCR 不足时用 ocr_lines 查原图坐标或 visual_review 核实画面。"
+    "仅获授权且 OCR 不足时用 ocr_lines 查原图坐标、get_image 直接查看截图画面或 visual_review 核实画面。"
     "no_frames 表示无帧，timeout 表示推理超时，vision_unavailable 表示视觉服务故障。"
     'pause_intervals 是主动休眠：reason="game" 表示游戏自动休眠（app 可提供游戏名），'
     'reason="manual" 表示手动暂停，reason="privacy" 表示隐私保护暂停；勿误报为覆盖差或漏录。'
@@ -278,12 +279,20 @@ DESCRIPTORS = [
         **RECORD,
         "source": {"enum": ["ocr", "uia", "auto"], "default": "ocr"},
         "query": {"type": "string", "minLength": 1, "maxLength": 100},
-        "max_chars": {"type": "integer", "minimum": 100, "maximum": 2000},
+        "max_chars": {"type": "integer", "minimum": 100, "maximum": 50000},
     }, RECORD),
     _descriptor("ocr_lines", "Read approved OCR lines and coordinates", {
-        **RECORD, **PAGE_FIELDS, "region": REGION,
+        **RECORD,
+        "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 10},
+        "cursor": PAGE_FIELDS["cursor"],
+        "region": REGION,
     }, RECORD),
     _descriptor("visual_review", "Read a structured visual summary", RECORD, RECORD),
+    _descriptor("get_image", "Read the screenshot image for a record when visual permission is granted", {
+        **RECORD,
+        "max_edge": {"type": "integer", "minimum": 320, "maximum": 3840, "default": 1600},
+        "quality": {"type": "integer", "minimum": 40, "maximum": 95, "default": 82},
+    }, RECORD),
     _descriptor("activity_summary", "Read a bounded aggregate of observed activity", {
         **TIME_FIELDS,
         "max_segments": {"type": "integer", "minimum": 1, "maximum": 25, "default": 12},
@@ -956,6 +965,10 @@ class Service:
                 self._check(grant)
             if isinstance(grant, AgentGrant) and not self._allowed(name, grant.scope):
                 raise PermissionError
+            if name == "get_image":
+                scope = getattr(grant, "scope", None)
+                if scope is None or not getattr(scope, "allow_visual", False):
+                    raise PermissionError
             if name == "visual_review":
                 scope = getattr(grant, "scope", None)
                 if scope is None or not getattr(scope, "allow_visual", False):
@@ -965,10 +978,23 @@ class Service:
             value = self.tools.call(name, args, grant.scope, _Guard(self, grant, cancelled))
             if cancelled.is_set():
                 raise PermissionError("Cancelled")
-            text = json.dumps(value, ensure_ascii=False)
-            duration = (perf_counter_ns() - started) // 1_000_000
-            effective_start, effective_end = self._effective_range(name, value)
-            metrics = measure_payload(value)
+            if isinstance(value, ToolImageContent):
+                meta_text = json.dumps(value.meta, ensure_ascii=False)
+                content = [
+                    {"type": "text", "text": meta_text},
+                    {"type": "image", "data": value.data, "mimeType": value.mime_type},
+                ]
+                duration = (perf_counter_ns() - started) // 1_000_000
+                effective_start, effective_end = self._effective_range(name, value.meta)
+                metrics = measure_payload(value.meta)
+                response_bytes = len(meta_text.encode("utf-8")) + len(value.data.encode("ascii"))
+            else:
+                text = json.dumps(value, ensure_ascii=False)
+                content = [{"type": "text", "text": text}]
+                duration = (perf_counter_ns() - started) // 1_000_000
+                effective_start, effective_end = self._effective_range(name, value)
+                metrics = measure_payload(value)
+                response_bytes = len(text.encode("utf-8"))
             self.audit.finish(
                 request_id,
                 status="ok",
@@ -976,13 +1002,13 @@ class Service:
                 returned_items=metrics["returned_items"],
                 returned_lines=metrics["returned_lines"],
                 returned_chars=metrics["returned_chars"],
-                response_bytes=len(text.encode("utf-8")),
+                response_bytes=response_bytes,
                 effective_start_ms=effective_start,
                 effective_end_ms=effective_end,
             )
             notify_status = "succeeded"
             self._remember_audit(audit_name, "ok", request_id=request_id, duration_ms=duration)
-            return text
+            return content
         except AuditUnavailable:
             raise
         except _ToolFailure:
@@ -1050,6 +1076,7 @@ class Service:
             "search": body or scope.effective_allow_titles,
             "evidence": body,
             "ocr_lines": scope.effective_allow_ocr_lines,
+            "get_image": scope.allow_visual,
             "visual_review": scope.allow_visual and self.tools.vision is not None,
         }.get(name, True)
 
@@ -1097,13 +1124,14 @@ class Service:
                 result = {"tools": DESCRIPTORS}
             else:
                 result = {"tools": [tool for tool in DESCRIPTORS
-                                    if tool["name"] != "visual_review" or self.tools.vision is not None]}
+                                    if (tool["name"] != "visual_review" or self.tools.vision is not None)
+                                    and (tool["name"] != "get_image" or scope.allow_visual)]}
         elif method == "tools/call":
             args, name = params.get("arguments", {}), params.get("name")
             if not isinstance(args, dict) or not isinstance(name, str):
                 return _rpc_error(identifier, -32602, "Invalid params")
             try:
-                text = self._call(name, args, grant)
+                content = self._call(name, args, grant)
             except PermissionError:
                 self.authorize(grant)
                 result = _tool_error("Permission denied")
@@ -1116,9 +1144,7 @@ class Service:
             except (DatabaseError, OSError):
                 result = _tool_error("Data unavailable")
             else:
-                result = {"isError": False, "content": [
-                    {"type": "text", "text": text},
-                ]}
+                result = {"isError": False, "content": content}
         else:
             return _rpc_error(identifier, -32601, "Method not found")
         return {"jsonrpc": "2.0", "id": identifier, "result": result}

@@ -4,6 +4,7 @@ export const AGENT_PRESETS = {
   overview: '仅概览',
   titles: '概览与标题',
   excerpts: '允许文字摘录',
+  full: '完全开放（不限制）',
   custom: '自定义',
 }
 
@@ -12,7 +13,7 @@ export const AGENT_SWITCHES = {
   allow_uia: '应用中的文字',
   allow_ocr: '从截图识别的文字',
   allow_ocr_lines: '逐行文字和屏幕位置',
-  allow_visual: '使用视觉模型分析截图',
+  allow_visual: '查看截图画面（原图与视觉分析）',
 } as const
 
 export type McpPresetId = 'overview' | 'titles' | 'text' | 'custom'
@@ -95,6 +96,7 @@ function sameFlags(left: PermissionFlags, right: PermissionFlags): boolean {
 }
 
 export function presetForConfig(config: McpConfig | undefined): McpPresetId {
+  if (config?.unrestricted || config?.use_default_exclusions === false) return 'custom'
   const flags = permissionFlags(config)
   if (sameFlags(flags, PRESETS.overview.flags)) return 'overview'
   if (sameFlags(flags, PRESETS.titles.flags)) return 'titles'
@@ -107,6 +109,8 @@ export function timeLabel(hours: number): string {
   if (hours === 6) return '最近 6 小时'
   if (hours === 24) return '最近 24 小时'
   if (hours === 168) return '最近 7 天'
+  if (hours === 720) return '最近 30 天'
+  if (hours === 8760) return '全部历史（365 天）'
   return `最近 ${hours} 小时`
 }
 
@@ -117,6 +121,7 @@ export const TOOL_LABELS: Record<string, string> = {
   search: '搜索记录',
   evidence: '查看文字内容',
   ocr_lines: '查看文字位置',
+  get_image: '查看截图画面',
   visual_review: '分析截图',
   activity_summary: '查询活动概览',
 }

@@ -112,6 +112,8 @@ export interface McpConfig {
   redact_sensitive: boolean
   use_default_exclusions?: boolean
   max_excerpt_chars?: number
+  max_excerpt_lines?: number
+  unrestricted?: boolean
   dataset?: string
   text?: boolean
   auth_header?: string | null
@@ -248,7 +250,7 @@ export interface PurgeResult {
   authorization_impact?: string
 }
 
-export type AgentPreset = 'overview' | 'titles' | 'excerpts' | 'custom'
+export type AgentPreset = 'overview' | 'titles' | 'excerpts' | 'full' | 'custom'
 export interface AgentSettings {
   display_name: string
   client_type: string
@@ -263,6 +265,9 @@ export interface AgentSettings {
   excluded_apps: string[]
   max_excerpt_lines: number
   max_excerpt_chars: number
+  unrestricted?: boolean
+  redact_sensitive?: boolean
+  use_default_exclusions?: boolean
 }
 
 export interface Agent extends AgentSettings {
@@ -305,6 +310,10 @@ export interface McpUpdate {
   excluded_apps?: string[]
   allowed_hosts?: string[]
   redact_sensitive?: boolean
+  use_default_exclusions?: boolean
+  unrestricted?: boolean
+  max_excerpt_lines?: number
+  max_excerpt_chars?: number
   port?: number
 }
 
@@ -404,6 +413,8 @@ export interface PrivacyPolicy {
   default_level: CaptureLevel
   protect_private_windows: boolean
   use_default_rules: boolean
+  password_manager_level?: CaptureLevel
+  chat_app_level?: CaptureLevel
   app_rules: PrivacyAppRule[]
   personal_terms_enabled: boolean
   redaction_version: number
@@ -420,6 +431,8 @@ export interface PrivacyPolicyUpdate {
   default_level?: CaptureLevel
   protect_private_windows?: boolean
   use_default_rules?: boolean
+  password_manager_level?: CaptureLevel
+  chat_app_level?: CaptureLevel
   app_rules?: PrivacyAppRule[]
   personal_terms_enabled?: boolean
 }

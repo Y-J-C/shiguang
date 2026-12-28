@@ -63,7 +63,7 @@ export function AgentCards({ api, onToken }: Props) {
         const update = (patch: Partial<AgentSettings>) => save(() => api.update(id, patch))
         const last = agent.last_used_ms ? '最后访问 ' + callTime(new Date(agent.last_used_ms).toISOString()) : '尚未访问'
         const preset = custom === id ? 'custom' : agent.preset
-        const hours = [1, 6, 24, 168]
+        const hours = [1, 6, 24, 168, 720, 8760]
         if (!hours.includes(agent.window_hours)) hours.push(agent.window_hours)
         return <details key={id}>
           <summary className="setting-row settings-nav-row">
@@ -85,11 +85,25 @@ export function AgentCards({ api, onToken }: Props) {
                   <option key={value} value={value}>{label}{value === 'titles' && '（默认）'}</option>)}
               </select>
             </label>
-            {preset === 'custom' && (Object.keys(AGENT_SWITCHES) as (keyof typeof AGENT_SWITCHES)[]).map(key =>
-              <label key={key} className="setting-row compact-row">{AGENT_SWITCHES[key]}
-                <input type="checkbox" checked={agent[key]} disabled={busy}
-                  onChange={() => void update({ [key]: !agent[key] })} />
-              </label>)}
+            {preset === 'custom' && <>
+              {(Object.keys(AGENT_SWITCHES) as (keyof typeof AGENT_SWITCHES)[]).map(key =>
+                <label key={key} className="setting-row compact-row">{AGENT_SWITCHES[key]}
+                  <input type="checkbox" checked={agent[key]} disabled={busy}
+                    onChange={() => void update({ [key]: !agent[key] })} />
+                </label>)}
+              <label className="setting-row compact-row">不限制摘录行数与字数（完整正文）
+                <input type="checkbox" checked={Boolean(agent.unrestricted)} disabled={busy}
+                  onChange={() => void update({ unrestricted: !agent.unrestricted })} />
+              </label>
+              <label className="setting-row compact-row">隐藏敏感信息
+                <input type="checkbox" checked={agent.redact_sensitive ?? true} disabled={busy}
+                  onChange={() => void update({ redact_sensitive: !(agent.redact_sensitive ?? true) })} />
+              </label>
+              <label className="setting-row compact-row">启用默认隐私排除
+                <input type="checkbox" checked={agent.use_default_exclusions ?? true} disabled={busy}
+                  onChange={() => void update({ use_default_exclusions: !(agent.use_default_exclusions ?? true) })} />
+              </label>
+            </>}
             <label className="setting-row">可查看的时间
               <select disabled={busy} value={agent.window_hours}
                 onChange={event => void update({ window_hours: Number(event.target.value) })}>
@@ -117,10 +131,10 @@ export function AgentCards({ api, onToken }: Props) {
                   <input name="excluded" defaultValue={agent.excluded_apps.join(', ')} />
                 </label>
                 <label className="setting-row">每次最多摘录行数
-                  <input name="lines" type="number" min={1} max={3} required defaultValue={agent.max_excerpt_lines} />
+                  <input name="lines" type="number" min={1} max={agent.unrestricted ? 2000 : 3} required defaultValue={agent.max_excerpt_lines} />
                 </label>
                 <label className="setting-row">每次最多摘录字符数
-                  <input name="chars" type="number" min={1} max={600} required defaultValue={agent.max_excerpt_chars} />
+                  <input name="chars" type="number" min={1} max={agent.unrestricted ? 100000 : 600} required defaultValue={agent.max_excerpt_chars} />
                 </label>
                 <button type="submit" disabled={busy}>保存范围与上限</button>
               </form>

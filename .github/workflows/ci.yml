@@ -1,15 +1,65 @@
 name: CI
 on:
   pull_request:
-  push:
-    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - 'docs/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      engine: ${{ steps.filter.outputs.engine }}
+      desktop: ${{ steps.filter.outputs.desktop }}
+      tauri: ${{ steps.filter.outputs.tauri }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "engine=true" >> "$GITHUB_OUTPUT"
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+            echo "tauri=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BASE="${{ github.event.pull_request.base.sha }}"
+          HEAD="${{ github.event.pull_request.head.sha }}"
+          FILES=$(git diff --name-only "$BASE" "$HEAD")
+          echo "Changed files:"
+          echo "$FILES"
+          engine=false
+          desktop=false
+          tauri=false
+          if echo "$FILES" | grep -Eq '^(engine/|\.github/workflows/ci\.yml$)'; then
+            engine=true
+            desktop=true
+          fi
+          if echo "$FILES" | grep -Eq '^apps/desktop-ui/'; then
+            desktop=true
+          fi
+          if echo "$FILES" | grep -Eq '^(apps/desktop-tauri/|\.github/workflows/ci\.yml$)'; then
+            tauri=true
+          fi
+          echo "engine=$engine" >> "$GITHUB_OUTPUT"
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
+          echo "tauri=$tauri" >> "$GITHUB_OUTPUT"
+
   engine:
-    runs-on: windows-latest
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: engine
@@ -18,12 +68,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: engine/pyproject.toml
       - run: python -m pip install -e ".[test]"
       - run: python -m pytest
       - run: python -m shiguang_engine --self-check
 
   desktop:
-    runs-on: windows-latest
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: apps/desktop-ui
@@ -32,9 +86,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: apps/desktop-ui/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: engine/pyproject.toml
       - run: python -m pip install -e "../../engine[test]"
       - run: npm ci
       - run: npm test
@@ -42,8 +100,9 @@ jobs:
       - run: npm run build
 
   tauri:
+    needs: changes
+    if: needs.changes.outputs.tauri == 'true'
     runs-on: windows-latest
-    needs: desktop
     defaults:
       run:
         working-directory: apps/desktop-tauri
@@ -52,9 +111,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: apps/desktop-ui/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: engine/pyproject.toml
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-tauri -> target
       - run: python -m pip install -e "../../engine"
       - run: npm --prefix ../desktop-ui ci
       - run: npm --prefix ../desktop-ui run build
@@ -64,5 +130,4 @@ jobs:
         env:
           SHIGUANG_DATA_DIR: ${{ runner.temp }}\shiguang-m4b
         run: cargo test --locked managed_engine_smoke -- --ignored
-      - run: cargo check --locked
       - run: cargo build --locked

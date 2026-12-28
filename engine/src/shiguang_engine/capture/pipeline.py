@@ -15,6 +15,7 @@ from .foreground import WindowsForeground
 from .game_mode import GameDetector, is_process_alive
 from .grabber import FallbackGrabber, FrameGrabber, WindowsGDI
 from .ocr_gate import decide_ocr
+from ._ocr_subprocess import SubprocessOCREngine
 from .ocr_worker import AutoOCREngine, OCRWorker, PaddleOCREngine, RapidOCREngine
 from .triggers import TriggerScheduler, TriggerTiming, WindowsInteractions
 from .uia import UIABudget, UIAEvidence, WindowsUIA
@@ -159,16 +160,24 @@ class CapturePipeline:
 
     @classmethod
     def windows(cls, storage, *, wgc=None, mode="events", paddle_device=None,
-                ocr_backend="auto", ocr_device="auto", excluded_pids=(), **options):
+                ocr_backend="auto", ocr_device="auto", excluded_pids=(),
+                ocr_isolated=True, **options):
         paddle_device = paddle_device or ("gpu" if ocr_device == "cuda" else "cpu")
-        if ocr_backend == "auto":
+        if ocr_backend not in ("auto", "rapidocr", "paddle"):
+            raise ValueError("Unknown OCR backend")
+        if ocr_isolated:
+            ocr = SubprocessOCREngine(
+                backend=ocr_backend,
+                device=ocr_device,
+                paddle_device=paddle_device,
+            )
+            options.setdefault("ocr_timeout", 20)
+        elif ocr_backend == "auto":
             ocr = AutoOCREngine(ocr_device, paddle_device)
         elif ocr_backend == "rapidocr":
             ocr = RapidOCREngine(ocr_device)
-        elif ocr_backend == "paddle":
-            ocr = PaddleOCREngine(paddle_device)
         else:
-            raise ValueError("Unknown OCR backend")
+            ocr = PaddleOCREngine(paddle_device)
         timing = TriggerTiming(
             debounce=.4, click_debounce=1.2, input_pause=1.2,
             scroll_pause=1.2, idle=30,

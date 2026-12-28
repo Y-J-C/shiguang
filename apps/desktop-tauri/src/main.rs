@@ -424,10 +424,11 @@ fn recover_position(window: &WebviewWindow) -> tauri::Result<()> {
 }
 
 fn restore_window(window: &WebviewWindow) {
-    let _ = window.show();
+    let was_hidden = !window.is_visible().unwrap_or(true)
+        || window.is_minimized().unwrap_or(false);
     let _ = window.unminimize();
+    let _ = window.show();
     let _ = recover_position(window);
-    let _ = window.set_focus();
     #[cfg(windows)]
     if let Ok(handle) = window.hwnd() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -445,6 +446,18 @@ fn restore_window(window: &WebviewWindow) {
             );
         }
     }
+    if was_hidden {
+        let webview: &tauri::Webview = window.as_ref();
+        let _ = webview.hide();
+        let _ = webview.show();
+        if let Ok(size) = window.inner_size() {
+            if size.width > 0 && size.height > 0 {
+                let _ = webview.set_position(tauri::PhysicalPosition::new(0, 0));
+                let _ = webview.set_size(size);
+            }
+        }
+    }
+    let _ = window.set_focus();
 }
 
 #[cfg(windows)]

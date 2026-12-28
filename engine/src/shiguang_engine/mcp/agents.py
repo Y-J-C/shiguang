@@ -15,11 +15,14 @@ SERVICE = "Shiguang.MCP"
 LEGACY = "legacy-default"
 FLAGS = ("allow_titles", "allow_uia", "allow_ocr", "allow_ocr_lines", "allow_visual")
 FIELDS = {*FLAGS, "display_name", "client_type", "window_hours", "preset", "allowed_apps",
-          "excluded_apps", "max_excerpt_chars", "max_excerpt_lines"}
+          "excluded_apps", "max_excerpt_chars", "max_excerpt_lines",
+          "unrestricted", "redact_sensitive", "use_default_exclusions"}
+WINDOW_HOURS = (1, 6, 24, 168, 720, 8760)
 PRESETS = {
     "overview": (False, False, False, False, False),
     "titles": (True, False, False, False, False),
     "excerpts": (True, True, True, False, False),
+    "full": (True, True, True, True, True),
 }
 
 
@@ -64,7 +67,7 @@ def _updated(scope, payload):
         raise ValueError
     if "window_hours" in payload:
         hours = payload["window_hours"]
-        if type(hours) is not int or hours not in (1, 6, 24, 168):
+        if type(hours) is not int or hours not in WINDOW_HOURS:
             raise ValueError
         changes.update(hours=hours, fixed=None)
     preset = payload.get("preset", "custom")
@@ -72,9 +75,30 @@ def _updated(scope, payload):
         if not isinstance(preset, str) or preset not in PRESETS:
             raise ValueError
         changes.update(zip(FLAGS, PRESETS[preset]))
+        if preset == "full":
+            changes.update(
+                unrestricted=True,
+                redact_sensitive=False,
+                use_default_exclusions=False,
+                max_excerpt_lines=2000,
+                max_excerpt_chars=50_000,
+            )
+        else:
+            changes.update(
+                unrestricted=False,
+                redact_sensitive=True,
+                use_default_exclusions=True,
+                max_excerpt_lines=min(scope.max_excerpt_lines, 3),
+                max_excerpt_chars=min(scope.max_excerpt_chars, 600),
+            )
     for key in FLAGS:
         if key in payload:
             if type(payload[key]) is not bool or (key in changes and changes[key] != payload[key]):
+                raise ValueError
+            changes[key] = payload[key]
+    for key in ("unrestricted", "redact_sensitive", "use_default_exclusions"):
+        if key in payload:
+            if type(payload[key]) is not bool:
                 raise ValueError
             changes[key] = payload[key]
     for key in ("allowed_apps", "excluded_apps"):
@@ -83,7 +107,17 @@ def _updated(scope, payload):
             if not isinstance(values, list) or len(values) > 200:
                 raise ValueError
             changes[key] = tuple(dict.fromkeys(map(_label, values)))
-    for key, maximum in (("max_excerpt_lines", 3), ("max_excerpt_chars", 600)):
+    target_unrestricted = changes.get("unrestricted", scope.unrestricted)
+    if "unrestricted" in payload and preset == "custom":
+        if target_unrestricted:
+            changes.setdefault("max_excerpt_lines", max(scope.max_excerpt_lines, 500))
+            changes.setdefault("max_excerpt_chars", max(scope.max_excerpt_chars, 50_000))
+        else:
+            changes.setdefault("max_excerpt_lines", min(scope.max_excerpt_lines, 3))
+            changes.setdefault("max_excerpt_chars", min(scope.max_excerpt_chars, 600))
+    max_lines = 2000 if target_unrestricted else 3
+    max_chars = 100_000 if target_unrestricted else 600
+    for key, maximum in (("max_excerpt_lines", max_lines), ("max_excerpt_chars", max_chars)):
         if key in payload:
             value = payload[key]
             if type(value) is not int or not 1 <= value <= maximum:
@@ -96,13 +130,21 @@ def _public(row):
     scope = _scope(row)
     permissions = scope.permissions()
     flags = tuple(permissions[key.removeprefix("allow_")] for key in FLAGS)
-    preset = next((key for key, values in PRESETS.items() if values == flags), "custom")
+    if scope.unrestricted and flags == PRESETS["full"]:
+        preset = "full"
+    elif not scope.unrestricted:
+        preset = next((key for key, values in PRESETS.items() if key != "full" and values == flags), "custom")
+    else:
+        preset = "custom"
     return {**{key: row[key] for key in ("agent_id", "display_name", "client_type", "status",
                                          "revision", "last_used_ms", "revoked_ms")},
             "window_hours": scope.hours, "preset": preset, **dict(zip(FLAGS, flags)),
             "allowed_apps": list(scope.allowed_apps), "excluded_apps": list(scope.excluded_apps),
-            "max_excerpt_lines": scope.max_excerpt_lines, "max_excerpt_chars": min(scope.max_excerpt_chars, 600),
-            "redact_sensitive": True}
+            "max_excerpt_lines": scope.max_excerpt_lines,
+            "max_excerpt_chars": scope.max_excerpt_chars if scope.unrestricted else min(scope.max_excerpt_chars, 600),
+            "unrestricted": scope.unrestricted,
+            "redact_sensitive": scope.redact_sensitive,
+            "use_default_exclusions": scope.use_default_exclusions}
 
 
 class Agents:
@@ -285,7 +327,7 @@ class Agents:
         expected = self.vault.get(SERVICE, _account(identifier))
         if not expected or not hmac.compare_digest(candidate, expected.encode("ascii")):
             raise PermissionError
-        scope = replace(_scope(row), redact_sensitive=True)
+        scope = _scope(row)
         with self.storage.write() as db:
             db.execute("UPDATE agent_grants SET last_used_ms=? WHERE agent_id=?", (_now(), identifier))
         return AgentGrant(

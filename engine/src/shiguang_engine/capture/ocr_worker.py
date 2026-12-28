@@ -538,5 +538,7 @@ class OCRWorker:
 
     def close(self, deadline):
         self.deadline = deadline
+        with self._hibernate_lock:
+            self._release_requested = True
         self.closing.set()
         self.thread.join()
