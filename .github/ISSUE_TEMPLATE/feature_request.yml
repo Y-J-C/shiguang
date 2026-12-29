@@ -1,0 +1,26 @@
+name: 功能建议（Feature Request）
+description: 提出新功能想法、体验优化或新的 AI 助手集成需求
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景与痛点
+      description: 你在什么场景下遇到了什么不方便？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 你希望拾光如何支持或改进？
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充说明
+      description: 可选（例如参考产品、期望的交互方式等）。
+    validations:
+      required: false

@@ -1,0 +1,47 @@
+name: 问题反馈（Bug Report）
+description: 反馈程序崩溃、识别异常、界面问题或 MCP 连接故障
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确认**不要包含真实个人截图、通信密码或敏感窗口内容**。
+  - type: input
+    id: version
+    attributes:
+      label: 拾光版本与安装方式
+      placeholder: 例如：v0.2.0 CPU 安装版 / v0.2.0 CUDA 便携版
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 系统与硬件环境
+      placeholder: 例如：Windows 11 23H2，双屏（2560×1440 + 1920×1080），RTX 4060
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述发生了什么，以及你预期应该怎样表现。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开拾光并进入「设置 → ...」
+        2. 点击 ...
+        3. 出现 ...
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息（脱敏后的日志或报错）
+      description: 可选。请务必遮盖或删除任何密钥、个人路径或隐私文字。
+    validations:
+      required: false

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 下载最新正式版（Releases）
+    url: https://github.com/Y-J-C/shiguang/releases/latest
+    about: 获取 Windows CPU 通用版与 NVIDIA CUDA 加速版安装程序及便携版
+  - name: 接入 AI 助手指引（Skill）
+    url: https://github.com/Y-J-C/shiguang/blob/main/skill/README.md
+    about: 查看 10 秒接入 Codex、Claude、Cursor、OpenClaw、Muse 的完整说明
